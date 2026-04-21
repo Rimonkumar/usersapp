@@ -31,11 +31,18 @@ export class User {
 
 export const UserSchema = SchemaFactory.createForClass(User);
 
-// 🔥 Soft delete plugin
 UserSchema.pre('find', function () {
-  this.where({ isDeleted: false });
+  const filter = this.getFilter();
+
+  if (filter.isDeleted === undefined) {
+    this.where({ isDeleted: false });
+  }
 });
 
 UserSchema.pre('findOne', function () {
-  this.where({ isDeleted: false });
+  const filter = this.getFilter();
+
+  if (filter.isDeleted === undefined) {
+    this.where({ isDeleted: false });
+  }
 });

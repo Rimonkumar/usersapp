@@ -15,15 +15,33 @@ export class UsersService {
     return new this.userModel(dto).save();
   }
 
-  async findAll(name?: string): Promise<User[]> {
-    if (name) {
-      return this.userModel
-        .find({ name: { $regex: name, $options: 'i' } })
-        .exec();
-    }
-    return this.userModel.find().exec();
-  }
+  async findAll(filters: any): Promise<User[]> {
+    const { search, minAge, maxAge, isDeleted } = filters;
 
+    const query: any = {};
+
+    // 🔍 search (name + email)
+    if (search) {
+      query.$or = [
+        { name: { $regex: search, $options: 'i' } },
+        { email: { $regex: search, $options: 'i' } },
+      ];
+    }
+
+    // 🎂 age range
+    if (minAge || maxAge) {
+      query.age = {};
+      if (minAge) query.age.$gte = Number(minAge);
+      if (maxAge) query.age.$lte = Number(maxAge);
+    }
+
+    // 🗑️ isDeleted filter
+    if (isDeleted !== undefined) {
+      query.isDeleted = isDeleted === 'true';
+    }
+
+    return this.userModel.find(query);
+  }
   async findById(id: string): Promise<User> {
     const user = await this.userModel.findById(id).exec();
     if (!user) {

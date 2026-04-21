@@ -23,9 +23,20 @@ export class UsersController {
   }
 
   @Get()
-  findAll(@Query('name') name?: string) {
-    return this.usersService.findAll(name);
+  findAll(
+    @Query('search') search?: string,
+    @Query('minAge') minAge?: string,
+    @Query('maxAge') maxAge?: string,
+    @Query('isDeleted') isDeleted?: string,
+  ) {
+    return this.usersService.findAll({
+      search,
+      minAge,
+      maxAge,
+      isDeleted,
+    });
   }
+
 
   @Get(':id')
   findOne(@Param('id', MongoIdPipe) id: string) {
