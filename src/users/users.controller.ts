@@ -5,65 +5,48 @@ import {
   Body,
   Param,
   Query,
+  Put,
+  Delete,
 } from '@nestjs/common';
 import { UsersService } from './users.service';
 import { CreateUserDto } from './dto/create-user.dto';
-import type { ApiResponse } from '../interfaces/api-response.interface';
-import type { User } from './schemas/user.schema';
+import { UpdateUserDto } from './dto/update-user.dto';
+import { MongoIdPipe } from '../common/pipes/mongo-id.pipe';
 
-/**
- * UsersController handles all HTTP requests for the /users route.
- * All responses follow the { success, message, data } format.
- */
 @Controller('users')
 export class UsersController {
-  constructor(private readonly usersService: UsersService) {}
+  constructor(private readonly usersService: UsersService) { }
 
-  /**
-   * POST /users
-   * Create a new user and save to MongoDB.
-   */
   @Post()
-  async createUser(@Body() createUserDto: CreateUserDto): Promise<ApiResponse<User>> {
-    const user = await this.usersService.createUser(createUserDto);
-    return {
-      success: true,
-      message: 'User created successfully',
-      data: user,
-    };
+  create(@Body() dto: CreateUserDto) {
+    return this.usersService.createUser(dto);
   }
 
-  /**
-   * GET /users
-   * Retrieve all users from MongoDB.
-   * Supports optional ?name= query for case-insensitive filtering.
-   *
-   * Example: GET /users?name=Rimon
-   */
   @Get()
-  async findAll(@Query('name') name?: string): Promise<ApiResponse<User[]>> {
-    const users = await this.usersService.findAll(name);
-    return {
-      success: true,
-      message: name
-        ? `Users filtered by name: "${name}"`
-        : 'All users retrieved successfully',
-      data: users,
-    };
+  findAll(@Query('name') name?: string) {
+    return this.usersService.findAll(name);
   }
 
-  /**
-   * GET /users/:id
-   * Retrieve a single user by their MongoDB ObjectId.
-   * Returns 400 for invalid ID format, 404 if not found.
-   */
   @Get(':id')
-  async findById(@Param('id') id: string): Promise<ApiResponse<User>> {
-    const user = await this.usersService.findById(id);
-    return {
-      success: true,
-      message: 'User retrieved successfully',
-      data: user,
-    };
+  findOne(@Param('id', MongoIdPipe) id: string) {
+    return this.usersService.findById(id);
+  }
+
+  @Put(':id')
+  update(
+    @Param('id', MongoIdPipe) id: string,
+    @Body() dto: UpdateUserDto,
+  ) {
+    return this.usersService.updateUser(id, dto);
+  }
+
+  @Delete(':id')
+  delete(@Param('id', MongoIdPipe) id: string) {
+    return this.usersService.softDelete(id);
+  }
+
+  @Put(':id/restore')
+  restore(@Param('id', MongoIdPipe) id: string) {
+    return this.usersService.restore(id);
   }
 }
