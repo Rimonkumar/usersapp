@@ -21,11 +21,20 @@ export class User {
   @Prop({ required: true, min: 18 })
   age: number;
 
+  @Prop({ default: null })
+  phone: string;
+
   @Prop({ default: false })
   isDeleted: boolean;
 
   @Prop({ default: null })
   deletedAt: Date;
+
+  @Prop({ default: null })
+  deletedBy: string;
+
+  @Prop({ default: null })
+  deleteReason: string;
 
   createdAt?: Date;
   updatedAt?: Date;
@@ -51,16 +60,15 @@ UserSchema.pre('findOne', function () {
 
 
 // 🔥 PRE-SAVE (single insert/update)
-UserSchema.pre('save', function (next) {
+UserSchema.pre('save', function () {
   if (this.email) {
-    this.emailLower = this.email.toLowerCase();
+    (this as any).emailLower = this.email.toLowerCase();
   }
-  next();
 });
 
 
 // 🔥 PRE-INSERT MANY (bulk insert support)
-UserSchema.pre('insertMany', function (next, docs) {
+UserSchema.pre('insertMany', function (docs) {
   if (Array.isArray(docs)) {
     docs.forEach((doc: any) => {
       if (doc.email) {
@@ -68,9 +76,28 @@ UserSchema.pre('insertMany', function (next, docs) {
       }
     });
   }
-  next();
+});
+
+
+// 🔥 PRE-UPDATE (findOneAndUpdate)
+UserSchema.pre('findOneAndUpdate', function () {
+  const update = this.getUpdate() as any;
+  if (update.email) {
+    update.emailLower = update.email.toLowerCase();
+  } else if (update.$set && update.$set.email) {
+    update.$set.emailLower = update.$set.email.toLowerCase();
+  }
 });
 
 
 // 🔥 UNIQUE INDEX (case-insensitive)
 UserSchema.index({ emailLower: 1 }, { unique: true });
+
+// 🔎 TEXT INDEX (for search with score)
+UserSchema.index(
+  { name: 'text', email: 'text' },
+  { 
+    weights: { name: 3, email: 1 },
+    name: 'name_email_text' 
+  },
+);

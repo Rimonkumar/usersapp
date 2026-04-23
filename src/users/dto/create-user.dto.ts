@@ -6,6 +6,7 @@ import {
   Min,
   Max,
   Length,
+  IsOptional,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { ApiProperty } from '@nestjs/swagger';
@@ -28,4 +29,9 @@ export class CreateUserDto {
   @Min(18, { message: 'Age must be at least 18' })
   @Max(100, { message: 'Age must be at most 100' })
   age: number;
+
+  @ApiProperty({ example: '+1234567890', description: 'The phone number of the user', required: false })
+  @IsOptional()
+  @IsString()
+  phone?: string;
 }

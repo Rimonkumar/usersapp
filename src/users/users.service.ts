@@ -1,9 +1,13 @@
-import { Injectable, HttpException, HttpStatus, ConflictException, NotFoundException } from '@nestjs/common';
+import { Injectable, HttpException, HttpStatus, ConflictException, NotFoundException, BadRequestException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { User, UserDocument } from './schemas/user.schema';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
+import { GetUsersDto } from './dto/get-users.dto';
+import { CursorPaginationDto } from './dto/cursor-pagination.dto';
+import { SoftDeleteDto } from './dto/soft-delete.dto';
+import { paginate } from '../common/utils/paginate.util';
 
 @Injectable()
 export class UsersService {
@@ -54,12 +58,57 @@ export class UsersService {
     };
   }
 
-  async findAll(filters: any) {
+  async bulkUpsert(users: CreateUserDto[]) {
+    if (!users || users.length === 0) return { matched: 0, modified: 0, upserted: 0, errors: [] };
+
+    // 🧹 Normalize and De-duplicate input by emailLower
+    const uniqueUsersMap = new Map();
+    users.forEach(user => {
+      const emailLower = user.email.toLowerCase();
+      uniqueUsersMap.set(emailLower, { ...user, emailLower });
+    });
+
+    const operations = Array.from(uniqueUsersMap.values()).map(user => ({
+      updateOne: {
+        filter: { emailLower: user.emailLower },
+        update: {
+          $set: {
+            name: user.name,
+            email: user.email,
+            age: user.age,
+            phone: user.phone || null,
+          },
+          $setOnInsert: {
+            isDeleted: false,
+            createdAt: new Date(),
+          },
+        },
+        upsert: true,
+      },
+    }));
+
+    const result = await this.userModel.bulkWrite(operations);
+
+    return {
+      matched: result.matchedCount,
+      modified: result.modifiedCount,
+      upserted: result.upsertedCount,
+      errors: [],
+    };
+  }
+
+  async findAll(filters: GetUsersDto) {
     const {
       search,
       minAge,
       maxAge,
+      ageIn,
+      ageNin,
+      nameRegex,
+      hasPhone,
+      fields,
       isDeleted,
+      includeDeleted,
       page = 1,
       pageSize = 10,
       sortBy = 'createdAt',
@@ -76,17 +125,33 @@ export class UsersService {
       ];
     }
 
-    // 🎂 age filter
-    if (minAge || maxAge) {
+    // 🎂 age filters
+    if (minAge || maxAge || ageIn || ageNin) {
       query.age = {};
       if (minAge) query.age.$gte = Number(minAge);
       if (maxAge) query.age.$lte = Number(maxAge);
+      if (ageIn) query.age.$in = ageIn;
+      if (ageNin) query.age.$nin = ageNin;
     }
 
-    // 🗑️ isDeleted
-    if (isDeleted !== undefined) {
+    // 📛 nameRegex
+    if (nameRegex) {
+      query.name = { $regex: nameRegex, $options: 'i' };
+    }
+
+    // 📱 hasPhone
+    if (hasPhone !== undefined) {
+      query.phone = { $exists: hasPhone === 'true' };
+    }
+
+    // 🗑️ isDeleted logic
+    if (includeDeleted === 'true') {
+      // Bypass global filter by explicitly asking for both
+      query.isDeleted = { $in: [true, false] };
+    } else if (isDeleted !== undefined) {
       query.isDeleted = isDeleted === 'true';
     }
+    // Note: If none provided, the schema hook handles isDeleted: false
 
     // 📊 pagination
     const pageNum = Number(page);
@@ -97,27 +162,137 @@ export class UsersService {
     const sort: any = {};
     sort[sortBy] = sortOrder === 'asc' ? 1 : -1;
 
-    // 📦 total count
-    const total = await this.userModel.countDocuments(query);
+    // 🎭 Projection (Fields)
+    let projection: any = '-__v -isDeleted -deletedAt'; // Default
+    const whitelist = ['name', 'email', 'age', 'phone', 'createdAt', 'updatedAt'];
 
-    // 📥 data (🔥 Lean + Projection added)
-    const data = await this.userModel
-      .find(query)
-      .select('-__v -isDeleted -deletedAt') // hide fields
-      .sort(sort)
-      .skip(skip)
-      .limit(pageSizeNum)
-      .lean(); // fast response
+    if (fields) {
+      if (fields === 'basic') {
+        projection = 'name email age';
+      } else if (fields === 'admin') {
+        projection = 'name email age phone isDeleted deletedAt createdAt updatedAt';
+      } else {
+        // Custom fields: comma separated
+        const requestedFields = fields.split(',').map((f) => f.trim());
+        const invalidFields = requestedFields.filter((f) => !whitelist.includes(f));
+
+        if (invalidFields.length > 0) {
+          throw new BadRequestException(`Invalid fields requested: ${invalidFields.join(', ')}. Allowed: ${whitelist.join(', ')}`);
+        }
+        projection = requestedFields.join(' ');
+      }
+    }
+
+    // 📥 data (using reusable paginate utility)
+    const result = await paginate<User>(this.userModel, query, projection, {
+      page: pageNum,
+      pageSize: pageSizeNum,
+      sort,
+    });
 
     return {
       success: true,
-      data,
-      meta: {
-        total,
-        page: pageNum,
-        pageSize: pageSizeNum,
-        totalPages: Math.ceil(total / pageSizeNum),
+      ...result,
+    };
+  }
+
+  async findAllCursor(dto: CursorPaginationDto) {
+    const { after, limit = 20 } = dto;
+    const query: any = { isDeleted: false };
+
+    // ⏩ Forward pagination using _id
+    if (after) {
+      query._id = { $gt: after };
+    }
+
+    // Fetch limit + 1 to check for next page existence
+    const items = await this.userModel
+      .find(query)
+      .sort({ _id: 1 }) // Sort by _id ascending
+      .limit(limit + 1)
+      .lean();
+
+    const hasNextPage = items.length > limit;
+    const paginatedItems = hasNextPage ? items.slice(0, limit) : items;
+    const lastItem = paginatedItems[paginatedItems.length - 1];
+    const endCursor = lastItem ? (lastItem as any)._id.toString() : null;
+
+    return {
+      items: paginatedItems,
+      pageInfo: {
+        endCursor,
+        hasNextPage,
       },
+    };
+  }
+
+  async searchUsers(q: string) {
+    if (!q) {
+      throw new BadRequestException('Search query (q) is required');
+    }
+
+    // 🔎 Search using $text and project 'textScore'
+    const items = await this.userModel
+      .find(
+        { $text: { $search: q }, isDeleted: false },
+        { score: { $meta: 'textScore' } },
+      )
+      .sort({ score: { $meta: 'textScore' } } as any) // Sort by relevance
+      .lean();
+
+    return {
+      count: items.length,
+      items,
+    };
+  }
+
+  async getStats() {
+    const stats = await this.userModel.aggregate([
+      { $match: { isDeleted: false } },
+      {
+        $facet: {
+          summary: [
+            {
+              $group: {
+                _id: null,
+                total: { $sum: 1 },
+                avgAge: { $avg: '$age' },
+                minAge: { $min: '$age' },
+                maxAge: { $max: '$age' },
+              },
+            },
+          ],
+          byAgeRange: [
+            {
+              $bucket: {
+                groupBy: '$age',
+                boundaries: [0, 18, 25, 35, 50, 120],
+                default: 'Others',
+                output: { count: { $sum: 1 } },
+              },
+            },
+          ],
+          byCreatedMonth: [
+            {
+              $group: {
+                _id: {
+                  $dateToString: { format: '%Y-%m', date: '$createdAt' },
+                },
+                count: { $sum: 1 },
+              },
+            },
+            { $sort: { _id: 1 } },
+          ],
+        },
+      },
+    ]);
+
+    const result = stats[0];
+
+    return {
+      summary: result.summary[0] || { total: 0, avgAge: 0, minAge: 0, maxAge: 0 },
+      byAgeRange: result.byAgeRange,
+      byCreatedMonth: result.byCreatedMonth,
     };
   }
 
@@ -155,12 +330,14 @@ export class UsersService {
     }
   }
 
-  async softDelete(id: string): Promise<User> {
+  async softDelete(id: string, dto: SoftDeleteDto): Promise<User> {
     const user = await this.userModel.findByIdAndUpdate(
       id,
       {
         isDeleted: true,
         deletedAt: new Date(),
+        deletedBy: dto.deletedBy,
+        deleteReason: dto.deleteReason,
       },
       { new: true },
     );
@@ -178,6 +355,8 @@ export class UsersService {
       {
         isDeleted: false,
         deletedAt: null,
+        deletedBy: null,
+        deleteReason: null,
       },
       { new: true },
     );

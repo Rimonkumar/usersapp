@@ -29,4 +29,9 @@ export class UpdateUserDto {
     @Min(18, { message: 'Age must be at least 18' })
     @Max(100, { message: 'Age must be at most 100' })
     age?: number;
+
+    @ApiPropertyOptional({ example: '+1234567890', description: 'The updated phone number' })
+    @IsOptional()
+    @IsString()
+    phone?: string;
 }
