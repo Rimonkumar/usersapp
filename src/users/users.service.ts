@@ -20,7 +20,8 @@ export class UsersService {
       const user = new this.userModel(dto);
       return await user.save();
     } catch (error: any) {
-      // Mongo duplicate key error code = 11000
+      // Mongo duplicate key error code = 11000 sfdsd
+      //sdadafsdag
       if (error.code === 11000) {
         throw new ConflictException('Email already exists');
       }
