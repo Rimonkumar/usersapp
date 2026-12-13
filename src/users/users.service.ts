@@ -21,7 +21,7 @@ export class UsersService {
       return await user.save();
     } catch (error: any) {
       // Mongo duplicate key error code = 11000 sfdsd
-      //sdadafsdag
+      //sdadafsdag  bghghgy
       if (error.code === 11000) {
         throw new ConflictException('Email already exists');
       }
